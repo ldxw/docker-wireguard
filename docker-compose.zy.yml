@@ -1,0 +1,107 @@
+version: "2.1"
+
+services:
+  wireguard:
+    image: lscr.io/linuxserver/wireguard
+    container_name: wireguard
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Asia/Shanghai
+      - SERVERURL=请改成你的公网IP或域名
+      - SERVERPORT=51820
+      - PEERS=1
+      - INTERNAL_SUBNET=10.10.0.0
+    volumes:
+      - ./config:/config
+    ports:
+      - 51820:51820/udp
+      - 51888:9000
+      # 如果你的 nginx 要对外提供网页（常见是 80/443），打开下面端口映射：
+      # - 80:80
+      # - 443:443
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+    restart: unless-stopped
+    networks:
+      wgnet:
+        ipv4_address: 172.30.0.2
+
+  mariadb:
+    image: mariadb:11
+    container_name: wireguard_mariadb
+    restart: always
+    mem_limit: 320m
+    environment:
+      - TZ=Asia/Shanghai
+      - MARIADB_DATABASE=wireguard_de
+      - MARIADB_ROOT_PASSWORD=root
+      # 可选：如果你不想用 root 连接，建议再加一个普通账号（更安全）
+      # - MARIADB_USER=wg
+      # - MARIADB_PASSWORD=wg_pass_please_change
+    volumes:
+      - ./java-ui/mariadb/data:/var/lib/mysql
+      - ./java-ui/mariadb/initdb:/docker-entrypoint-initdb.d:ro
+      # 可选：自定义配置目录（不需要就删掉）
+      # - ./mariadb/conf.d:/etc/mysql/conf.d:ro
+    # 低内存参数（可删，默认也能跑；保留更稳）
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=128M
+      - --innodb-log-buffer-size=8M
+      - --max-connections=50
+      - --table-open-cache=200
+      - --thread-cache-size=8
+    networks:
+      wgnet:
+        ipv4_address: 172.30.0.10
+
+  wireguard-java-service:
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
+    image: ghcr.io/ldxw/wireguard-ui-service:latest
+    container_name: wireguard_java_service
+    restart: always
+    depends_on:
+      - wireguard
+      - mariadb
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - ./java-ui/java/wireguard-ui-1.0.0.jar:/cloud.jar
+      - ./java-ui/java/config:/config
+      - ./java-ui/java/logs:/logs
+      - ./config:/etc/wireguard
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      # 适合你这类小内存机器的 JVM 参数（原来的 -Xmx1024m -Xss16m 很容易炸）
+      _JAVA_OPTIONS: "-Xms128m -Xmx512m -Xss512k"
+    networks:
+      wgnet:
+        ipv4_address: 172.30.0.20
+
+  wireguard-java-ui:
+    image: nginx
+    container_name: wireguard_java_nginx
+    restart: always
+    depends_on:
+      - wireguard-java-service
+    volumes:
+      - ./java-ui/nginx/html/:/usr/share/nginx/html/:ro
+      - ./java-ui/nginx/conf.d/:/etc/nginx/conf.d/:ro
+      - ./java-ui/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      wgnet:
+        ipv4_address: 172.30.0.30
+
+networks:
+  wgnet:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
