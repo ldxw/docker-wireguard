@@ -1,7 +1,7 @@
-FROM openjdk:17-slim
+FROM eclipse-temurin:17-jre-jammy
 
 # 安装 wireguard-tools 和必要的依赖
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     wireguard-tools \
     iproute2 \
     net-tools \
